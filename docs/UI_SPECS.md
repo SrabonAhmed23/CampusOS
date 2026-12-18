@@ -39,3 +39,8 @@
 - `gpa`: `DecimalField(max_digits=4, decimal_places=2)` (per semester)
 - `cgpa`: `DecimalField(max_digits=4, decimal_places=2)` (cumulative up to that semester)
 - Per-course rows: `course_code`, `course_title`, `enrollment_type` (`REGULAR` | `BACKLOG` | `RETAKE` | `IMPROVEMENT`), `original_semester` (nullable, for backlogs), `credit`, `grade`, `grade_point`, `course_status` (`PASSED` | `FAILED` | `BACKLOG_CLEARED` | `INCOMPLETE`)
+
+## 2. Official MBSTU CSE Rooms & Labs
+- **Classrooms:** `338`, `339`, `340`, `341`
+- **Software Labs:** `SOFTWARE-LAB-01`, `SOFTWARE-LAB-02`, `SOFTWARE-LAB-03`
+- **Hardware Lab:** `HARDWARE-LAB-01`
