@@ -1,0 +1,42 @@
+from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
+from .views import (
+    CampusLoginView,
+    RegisterView,
+    VerifyEmailView,
+    MeView,
+    PendingApprovalsView,
+    RegistrationActionView,
+    AdmitCardControlView,
+    AlumniVerifyView,
+    ChairmanChangeRequestView,
+    ExamControllerPreApproveView,
+    HallProvostPortalView,
+    CreateRoleAccountView,
+    ForgotPasswordView,
+    ResetPasswordView,
+    StudentIDCardUpdateView,
+    IDCardCorrectionActionView,
+    IdentifyRoleView,
+)
+
+urlpatterns = [
+    path("register/", RegisterView.as_view(), name="auth-register"),
+    path("verify-email/", VerifyEmailView.as_view(), name="auth-verify-email"),
+    path("identify/", IdentifyRoleView.as_view(), name="auth-identify"),
+    path("login/", CampusLoginView.as_view(), name="auth-login"),
+    path("refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
+    path("me/", MeView.as_view(), name="auth-me"),
+    path("approvals/", PendingApprovalsView.as_view(), name="pending-approvals"),
+    path("approvals/<int:user_id>/action/", RegistrationActionView.as_view(), name="registration-action"),
+    path("admit-card/<str:student_id>/", AdmitCardControlView.as_view(), name="admit-card-control"),
+    path("alumni-verify/<str:student_id>/", AlumniVerifyView.as_view(), name="alumni-verify"),
+    path("change-requests/", ChairmanChangeRequestView.as_view(), name="chairman-change-requests"),
+    path("change-requests/<int:req_id>/action/", ExamControllerPreApproveView.as_view(), name="examctrl-preapprove"),
+    path("hall-portal/", HallProvostPortalView.as_view(), name="hall-provost-portal"),
+    path("create-role-account/", CreateRoleAccountView.as_view(), name="create-role-account"),
+    path("forgot-password/", ForgotPasswordView.as_view(), name="forgot-password"),
+    path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
+    path("id-card/", StudentIDCardUpdateView.as_view(), name="student-id-card"),
+    path("id-card-corrections/<int:req_id>/action/", IDCardCorrectionActionView.as_view(), name="id-card-correction-action"),
+]
