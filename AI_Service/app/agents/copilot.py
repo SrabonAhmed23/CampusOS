@@ -67,12 +67,16 @@ class CampusCopilotFacade:
         grounded_reply = ""
         agent_used = "campus_copilot_router"
         data_sources: list[str] = []
+        actions: list[dict[str, str]] = []
+        follow_up_options: list[str] = []
 
         if chosen:
             exec_result = await chosen.execute(message, user, django)
             grounded_reply = exec_result.reply
             agent_used = exec_result.agent_name
             data_sources = exec_result.data_sources
+            actions = exec_result.actions
+            follow_up_options = exec_result.follow_up_options
 
         # Optional Gemini enrichment grounded on live Django data
         if settings.gemini_api_key and settings.gemini_api_key != "your_gemini_api_key_here":
@@ -94,6 +98,8 @@ class CampusCopilotFacade:
                     "agent_used": f"{agent_used}+gemini",
                     "allowed_capabilities": capabilities,
                     "data_sources": data_sources,
+                    "actions": actions,
+                    "follow_up_options": follow_up_options,
                 }
             except Exception:
                 # Fall back seamlessly to our deterministic grounded specialist agent reply
@@ -106,17 +112,21 @@ class CampusCopilotFacade:
                 "agent_used": agent_used,
                 "allowed_capabilities": capabilities,
                 "data_sources": data_sources,
+                "actions": actions,
+                "follow_up_options": follow_up_options,
             }
 
         return {
             "reply": (
                 f"Hi {name} ({role})! CampusOS Multi-Agent Copilot is online with 5 specialist agents.\n"
                 f"Your role has access to: {', '.join(capabilities)}.\n"
-                f"Try asking: *'What is CSE2205?'*, *'Show 2Y2S syllabus'*, *'Find PYQs by Hadi Vai'*, "
+                f"Try asking: *'What is CSE2205?'*, *'Show 2Y2S syllabus'*, *'Find Taha Vai 2nd year 1st sem notes'*, "
                 f"*'Who is the CSE Chairman?'*, or *'Check my CGPA & Admit Card status'*."
             ),
             "role": role,
             "agent_used": "campus_copilot_welcome",
             "allowed_capabilities": capabilities,
             "data_sources": [],
+            "actions": [],
+            "follow_up_options": [],
         }
