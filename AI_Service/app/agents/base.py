@@ -10,6 +10,8 @@ class AgentExecutionResult:
     agent_name: str
     data_sources: list[str] = field(default_factory=list)
     context_for_llm: str = ""
+    actions: list[dict[str, str]] = field(default_factory=list)
+    follow_up_options: list[str] = field(default_factory=list)
 
 
 class BaseCampusAgent(ABC):
