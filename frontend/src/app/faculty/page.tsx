@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TopNav from "@/components/TopNav";
+import CampusLoader from "@/components/CampusLoader";
 import { CampusUser, FacultyItem, getFaculty, getMe } from "@/lib/api";
 
 export default function FacultyPage() {
@@ -20,7 +21,7 @@ export default function FacultyPage() {
       .catch(() => router.push("/login"));
   }, [router]);
 
-  if (!user) return <div className="p-8">Loading Faculty Directory...</div>;
+  if (!user) return <CampusLoader variant="square-morph" fullScreen label="Loading Faculty Directory..." />;
 
   const filtered = faculty.filter(
     (f) =>

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TopNav from "@/components/TopNav";
+import CampusLoader from "@/components/CampusLoader";
 import { CampusUser, getHalls, getMe, HallItem } from "@/lib/api";
 
 export default function HallsPage() {
@@ -19,7 +20,7 @@ export default function HallsPage() {
       .catch(() => router.push("/login"));
   }, [router]);
 
-  if (!user) return <div className="p-8">Loading MBSTU Halls...</div>;
+  if (!user) return <CampusLoader variant="gradient-ring" fullScreen label="Loading MBSTU Halls..." />;
 
   return (
     <div className="min-h-screen bg-slate-50">

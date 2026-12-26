@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TopNav from "@/components/TopNav";
+import CampusLoader from "@/components/CampusLoader";
+import KnowledgeUploadStage from "@/components/KnowledgeUploadStage";
 import {
   actOnKnowledgeResource,
   actOnZipBundle,
@@ -55,6 +57,7 @@ export default function KnowledgeHubPage() {
   const [pendingItems, setPendingItems] = useState<KnowledgeResourceItem[]>([]);
   const [zipBundles, setZipBundles] = useState<SeniorZipBundleItem[]>([]);
   const [semester, setSemester] = useState("ALL");
+  const [courseFilter, setCourseFilter] = useState("ALL");
   const [rtype, setRtype] = useState("ALL");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -72,6 +75,7 @@ export default function KnowledgeHubPage() {
   const [zipTitle, setZipTitle] = useState("");
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [zipProgress, setZipProgress] = useState(0);
+  const [zipCompleted, setZipCompleted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -80,10 +84,28 @@ export default function KnowledgeHubPage() {
   const [uploaderModal, setUploaderModal] = useState<UploaderProfileData | null>(null);
 
   useEffect(() => {
+    // Deep-link support from Classroom -> Knowledge Hub (?semester=3Y1S&course=CSE3103)
+    let hasQuerySem = false;
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      const qSem = (qs.get("semester") || "").trim().toUpperCase();
+      const qCourse = (qs.get("course") || "").trim().toUpperCase();
+      if (qSem && SEMESTERS.includes(qSem)) {
+        setSemester(qSem);
+        hasQuerySem = true;
+      }
+      if (qCourse) {
+        setCourseFilter(qCourse);
+      }
+    }
     Promise.all([getMe(), getCourses()])
       .then(([u, cList]) => {
         setUser(u);
         setCourses(cList);
+        const curSem = u.student_profile_data?.current_semester;
+        if (!hasQuerySem && curSem && SEMESTERS.includes(curSem)) {
+          setSemester(curSem);
+        }
       })
       .catch(() => router.push("/login"));
   }, [router]);
@@ -108,6 +130,12 @@ export default function KnowledgeHubPage() {
     loadResources();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, semester, rtype, search]);
+
+  // Filter courses by selected Semester for the filter dropdown
+  const semesterCourses = semester === "ALL" ? courses : courses.filter((c) => c.semester_code === semester);
+  const visibleItems = courseFilter === "ALL"
+    ? items
+    : items.filter((it) => (it.course_code || "").toUpperCase() === courseFilter.toUpperCase());
 
   // Filter courses by selected Year for the upload dropdown
   const activeYearObj = YEARS.find((y) => y.label === selectedYear) || YEARS[1];
@@ -158,19 +186,20 @@ export default function KnowledgeHubPage() {
     e.preventDefault();
     if (!zipFile || !zipTitle.trim()) return;
     setSaving(true);
+    setZipCompleted(false);
     setMsg("");
     setErr("");
-    setZipProgress(1);
+    setZipProgress(4);
     try {
       const res = await uploadKnowledgeZipChunked(zipFile, zipTitle.trim(), selectedYear, setZipProgress);
+      setZipProgress(100);
+      setZipCompleted(true);
       setZipTitle("");
-      setZipFile(null);
-      setZipProgress(0);
-      setShowAdd(false);
       setMsg(res.message || "AI has classified your ZIP folders! Please verify below before sending to the Librarian.");
       loadResources();
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : "ZIP upload failed");
+      setZipProgress(0);
     } finally {
       setSaving(false);
     }
@@ -202,7 +231,7 @@ export default function KnowledgeHubPage() {
     );
   }
 
-  if (!user) return <div className="p-8 text-slate-600">Loading Central Knowledge Hub...</div>;
+  if (!user) return <CampusLoader variant="pulse-rings" fullScreen label="Loading Central Knowledge Hub..." sublabel="Preparing senior notes, PYQs & ZIP bundles" />;
   const isLibrarianApprover = ["LIBRARIAN", "CHAIRMAN", "SUPER_ADMIN"].includes(user.role);
 
   const awaitingUploaderBundles = zipBundles.filter(
@@ -236,6 +265,35 @@ export default function KnowledgeHubPage() {
             </button>
           </div>
         </div>
+
+        {/* Post-Result Contribution Prompt for Students / Alumni */}
+        {user.student_profile_data?.semester_results?.some((s) => !s.is_backlog) && (
+          <section className="bg-gradient-to-r from-blue-50 to-emerald-50 rounded-xl border border-blue-200 p-4 shadow-sm flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <div className="text-sm font-bold text-navy-900">
+                📚 Your{" "}
+                {Array.from(
+                  new Set(
+                    user.student_profile_data.semester_results
+                      .filter((s) => !s.is_backlog)
+                      .map((s) => s.semester_code)
+                  )
+                ).join(", ")}{" "}
+                Result(s) Are Published — Help Your Juniors!
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Share your completed semester notes, previous year questions (PYQs), lecture slides, or a full ZIP bundle to the Central Knowledge Hub.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAdd(true)}
+              className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Upload Notes / PYQs / ZIP &rarr;
+            </button>
+          </section>
+        )}
 
         {msg && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">{msg}</div>}
         {err && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">{err}</div>}
@@ -316,35 +374,55 @@ export default function KnowledgeHubPage() {
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleZipUpload} className="space-y-3">
+              <form onSubmit={handleZipUpload} className="space-y-4">
                 <p className="text-xs text-slate-600">
                   Put your files into clearly named course folders (e.g. <code>CSE2205 OOAD/</code>, <code>DBMS PYQ/</code>, <code>OS Slides/</code>) inside a <strong>.zip</strong> file (up to 3GB).
                   AI will auto-sort each folder into its course section, notify you to verify it, and then send it to the Seminar Librarian for final approval.
                 </p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <input
-                    value={zipTitle}
-                    onChange={(e) => setZipTitle(e.target.value)}
-                    placeholder="Bundle Title (e.g. 2nd Year Complete Archive by Hadi Vai) *"
-                    className="rounded-lg border px-3 py-2 text-sm"
-                    required
-                  />
-                  <input
-                    type="file"
-                    accept=".zip"
-                    onChange={(e) => setZipFile(e.target.files?.[0] || null)}
-                    className="rounded-lg border px-3 py-1.5 text-xs bg-white"
-                    required
-                  />
-                  <button type="submit" disabled={saving || !zipFile} className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold">
-                    {saving ? `Uploading & Classifying (${zipProgress}%)...` : "Upload ZIP & Run AI Classifier"}
-                  </button>
-                </div>
-                {zipProgress > 0 && (
-                  <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
-                    <div className="bg-emerald-600 h-2 transition-all" style={{ width: `${zipProgress}%` }} />
+                {!zipCompleted && (
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <input
+                      value={zipTitle}
+                      onChange={(e) => setZipTitle(e.target.value)}
+                      placeholder="Bundle Title (e.g. 2nd Year Complete Archive by Hadi Vai) *"
+                      className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={saving || !zipFile || !zipTitle.trim()}
+                      className="px-5 py-2.5 rounded-xl bg-navy-900 hover:opacity-95 disabled:opacity-50 text-white text-sm font-semibold transition shrink-0"
+                    >
+                      {saving ? `Uploading (${zipProgress}%)...` : "Upload ZIP & Run AI Classifier"}
+                    </button>
                   </div>
                 )}
+                <KnowledgeUploadStage
+                  file={zipFile}
+                  onFileSelect={(f) => {
+                    setZipFile(f);
+                    setZipCompleted(false);
+                    setZipProgress(0);
+                    if (f && !zipTitle.trim()) {
+                      setZipTitle(f.name.replace(/\.zip$/i, ""));
+                    }
+                  }}
+                  uploading={saving}
+                  progress={zipProgress}
+                  completed={zipCompleted}
+                  onResetComplete={() => {
+                    setZipFile(null);
+                    setZipTitle("");
+                    setZipProgress(0);
+                    setZipCompleted(false);
+                  }}
+                  onDone={() => {
+                    setZipFile(null);
+                    setZipProgress(0);
+                    setZipCompleted(false);
+                    setShowAdd(false);
+                  }}
+                />
               </form>
             )}
           </section>
@@ -560,7 +638,7 @@ export default function KnowledgeHubPage() {
             {SEMESTERS.map((s) => (
               <button
                 key={s}
-                onClick={() => setSemester(s)}
+                onClick={() => { setSemester(s); setCourseFilter("ALL"); }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
                   semester === s ? "bg-navy-900 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                 }`}
@@ -569,6 +647,32 @@ export default function KnowledgeHubPage() {
               </button>
             ))}
           </div>
+          {semester !== "ALL" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs font-semibold text-slate-600">Course ({semester}):</label>
+              <select
+                value={courseFilter}
+                onChange={(e) => setCourseFilter(e.target.value)}
+                className="flex-1 min-w-[240px] max-w-md rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-navy-900"
+              >
+                <option value="ALL">All {semester} Courses</option>
+                {semesterCourses.map((c) => (
+                  <option key={c.id} value={c.code}>
+                    {c.code} — {c.title}
+                  </option>
+                ))}
+              </select>
+              {courseFilter !== "ALL" && (
+                <button
+                  type="button"
+                  onClick={() => setCourseFilter("ALL")}
+                  className="text-xs text-slate-500 hover:text-navy-900 underline"
+                >
+                  Clear course
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             {TYPES.map((t) => (
               <button
@@ -585,19 +689,21 @@ export default function KnowledgeHubPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by course code, topic, teacher (e.g. Nasir, Sazzad, Shisir, Mahfuz), or senior (Hadi Vai, Sajib Vai, Taha Vai)..."
+            placeholder="Search by course code, topic, teacher (e.g. Nasir Sir, Sazzad Sir, Shisir Sir, Mahfuz Sir), or senior (Hadi Vai, Sajib Vai, Taha Vai)..."
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </section>
 
         {/* Cards Grid */}
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">Loading archive...</div>
-        ) : items.length === 0 ? (
+          <div className="bg-white rounded-xl border">
+            <CampusLoader variant="indeterminate-bar" label="Loading archive..." />
+          </div>
+        ) : visibleItems.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500 bg-white rounded-xl border">No resources match your filters.</div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {items.map((it) => (
+            {visibleItems.map((it) => (
               <div key={it.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap justify-between items-center gap-2">

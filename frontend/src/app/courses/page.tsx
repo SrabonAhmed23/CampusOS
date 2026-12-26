@@ -2,10 +2,11 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TopNav from "@/components/TopNav";
+import CampusLoader from "@/components/CampusLoader";
 import { CampusUser, CourseItem, getCourses, getMe } from "@/lib/api";
 
 const SEMESTERS = [
-  { code: "ALL", label: "All Semesters (1Y1S–3Y2S)" },
+  { code: "ALL", label: "All Semester" },
   { code: "1Y1S", label: "1st Year 1st Sem (1Y1S)" },
   { code: "1Y2S", label: "1st Year 2nd Sem (1Y2S)" },
   { code: "2Y1S", label: "2nd Year 1st Sem (2Y1S)" },
@@ -23,7 +24,15 @@ export default function CoursesSyllabusPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    getMe().then(setUser).catch(() => router.push("/login"));
+    getMe()
+      .then((u) => {
+        setUser(u);
+        const curSem = u.student_profile_data?.current_semester;
+        if (curSem && SEMESTERS.some((s) => s.code === curSem)) {
+          setSemester(curSem);
+        }
+      })
+      .catch(() => router.push("/login"));
   }, [router]);
 
   useEffect(() => {
@@ -36,7 +45,7 @@ export default function CoursesSyllabusPage() {
       .finally(() => setLoading(false));
   }, [semester, search]);
 
-  if (!user) return <div className="p-8 text-slate-600">Loading MBSTU CSE Syllabus...</div>;
+  if (!user) return <CampusLoader variant="square-morph" fullScreen label="Loading MBSTU CSE Syllabus..." sublabel="Loading official OBE curriculum" />;
 
   const totalCredits = courses.reduce((sum, c) => sum + parseFloat(c.credit || "0"), 0);
   const studentSession = user.student_profile_data?.session_name || "";
@@ -87,7 +96,7 @@ export default function CoursesSyllabusPage() {
         {/* Course Table */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">Loading courses...</div>
+            <CampusLoader variant="square-morph" label="Loading courses..." />
           ) : courses.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">No courses match your filter.</div>
           ) : (

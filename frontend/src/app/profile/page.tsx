@@ -2,7 +2,23 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TopNav from "@/components/TopNav";
-import { actOnAdmitCard, actOnAlumni, CampusUser, CTOverviewItem, getCTMarksOverview, getMe, SemesterResult, submitAdmitCardInfo, updateStudentIDCard } from "@/lib/api";
+import {
+  actOnAdmitCard,
+  actOnAlumni,
+  AdmitCardSuggestionsResponse,
+  CampusUser,
+  CTOverviewItem,
+  formatCTTimestamp,
+  getAdmitCardSuggestions,
+  getCTMarksOverview,
+  getMe,
+  getSessions,
+  normalizeBloodGroup,
+  SemesterResult,
+  SessionItem,
+  submitAdmitCardInfo,
+  updateStudentIDCard,
+} from "@/lib/api";
 
 export default function StudentProfilePage() {
   const router = useRouter();
@@ -12,24 +28,93 @@ export default function StudentProfilePage() {
   const [statusMsg, setStatusMsg] = useState("");
   const [showCorrectForm, setShowCorrectForm] = useState(false);
   const [showAdmitForm, setShowAdmitForm] = useState(false);
-  const [admitForm, setAdmitForm] = useState({ father_name: "", regular_courses: "", backlog_courses: "", special_courses: "" });
+  const [admitForm, setAdmitForm] = useState({
+    current_semester: "3Y1S",
+    session_name: "2023-24",
+    father_name: "",
+    regular_courses: "",
+    backlog_courses: "",
+    special_courses: "",
+  });
+  const [sessionsList, setSessionsList] = useState<SessionItem[]>([]);
+  const [admitSuggestions, setAdmitSuggestions] = useState<AdmitCardSuggestionsResponse | null>(null);
+  const [showBacklogSug, setShowBacklogSug] = useState(false);
+  const [showSpecialSug, setShowSpecialSug] = useState(false);
   const [corrForm, setCorrForm] = useState({ full_name: "", father_name: "", nid_or_birth_id: "", blood_group: "", note: "" });
   const [uploadedPhoto, setUploadedPhoto] = useState("");
   const [publishedCTs, setPublishedCTs] = useState<CTOverviewItem[]>([]);
   const [ctSemester, setCtSemester] = useState<string>("3Y1S");
 
+  function loadSuggestions(studentId: string, sem?: string, sess?: string) {
+    getAdmitCardSuggestions(studentId, sem, sess)
+      .then((sug) => {
+        setAdmitSuggestions(sug);
+        setAdmitForm((prev) => ({
+          ...prev,
+          current_semester: sug.semester,
+          session_name: sug.session,
+          regular_courses: sug.regular_courses_csv || prev.regular_courses,
+        }));
+      })
+      .catch(() => {});
+  }
+
+  function toggleCourseInCsv(field: "backlog_courses" | "special_courses", code: string) {
+    setAdmitForm((prev) => {
+      const list = prev[field].split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+      const next = list.includes(code.toUpperCase())
+        ? list.filter((c) => c !== code.toUpperCase())
+        : [...list, code.toUpperCase()];
+      return { ...prev, [field]: next.join(", ") };
+    });
+  }
+
   function reload() {
     getMe()
-      .then((u) => { setUser(u); setUploadedPhoto(u.photo_data || ""); setCorrForm({ full_name: u.full_name, father_name: u.father_name || "", nid_or_birth_id: u.nid_or_birth_id || "", blood_group: u.blood_group || "", note: "" }); setAdmitForm({ father_name: u.father_name || "", regular_courses: u.student_profile_data?.regular_courses || "", backlog_courses: u.student_profile_data?.backlog_courses || "", special_courses: u.student_profile_data?.special_courses || "" }); })
+      .then((u) => {
+        setUser(u);
+        setUploadedPhoto(u.photo_data || "");
+        setCorrForm({
+          full_name: u.full_name,
+          father_name: u.father_name || "",
+          nid_or_birth_id: u.nid_or_birth_id || "",
+          blood_group: normalizeBloodGroup(u.blood_group || ""),
+          note: "",
+        });
+        const spData = u.student_profile_data;
+        setAdmitForm((prev) => ({
+          ...prev,
+          session_name: spData?.session_name || prev.session_name,
+          father_name: u.father_name || "",
+          regular_courses: spData?.regular_courses || prev.regular_courses,
+          backlog_courses: spData?.backlog_courses || "",
+          special_courses: spData?.special_courses || "",
+        }));
+        if (spData?.student_id) {
+          loadSuggestions(spData.student_id, undefined, spData.session_name);
+        }
+      })
       .catch(() => router.push("/login"));
     getCTMarksOverview()
       .then((res) => setPublishedCTs(res.items || []))
       .catch(() => setPublishedCTs([]));
+    getSessions().then(setSessionsList).catch(() => {});
   }
 
   useEffect(() => {
     reload();
   }, []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (docMode !== "none") setDocMode("none");
+        else if (selectedSem) setSelectedSem(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [docMode, selectedSem]);
 
   if (!user) return <div className="p-8 text-slate-600">Loading Profile...</div>;
   const sp = user.student_profile_data;
@@ -99,8 +184,17 @@ export default function StudentProfilePage() {
                 </button>
               )}
               {sp.alumni_rejected && sp.alumni_rejection_comment && (
-                <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700 max-w-xs">
-                  <strong>Alumni Rejected:</strong> {sp.alumni_rejection_comment}
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-700 max-w-xs space-y-1.5">
+                  <div><strong>Alumni Rejected:</strong> {sp.alumni_rejection_comment}</div>
+                  <button
+                    onClick={async () => {
+                      await actOnAlumni(sp.student_id, "dismiss_rejection");
+                      reload();
+                    }}
+                    className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold text-[10px]"
+                  >
+                    Confirm &amp; Dismiss
+                  </button>
                 </div>
               )}
               {sp.is_alumni && (
@@ -159,9 +253,20 @@ export default function StudentProfilePage() {
             </div>
           </div>
           {sp.admit_card_rejected && sp.admit_card_rejection_comment && (
-            <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-              <strong>Admit Card Application Rejected:</strong> {sp.admit_card_rejection_comment} — Please update your details/photo and click{" "}
-              <strong>Reapply</strong> above.
+            <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong>Admit Card Application Rejected:</strong> {sp.admit_card_rejection_comment} — Please update your details/photo and click{" "}
+                <strong>Reapply</strong> above.
+              </div>
+              <button
+                onClick={async () => {
+                  await actOnAdmitCard(sp.student_id, "dismiss_rejection");
+                  reload();
+                }}
+                className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold text-[11px] whitespace-nowrap"
+              >
+                Confirm &amp; Dismiss
+              </button>
             </div>
           )}
           {showAdmitForm && (
@@ -178,6 +283,47 @@ export default function StudentProfilePage() {
               }}
               className="mt-4 pt-4 border-t grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"
             >
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Current Semester (Auto-Fills Regular Courses)</label>
+                <select
+                  value={admitForm.current_semester}
+                  onChange={(e) => {
+                    const sem = e.target.value;
+                    setAdmitForm((prev) => ({ ...prev, current_semester: sem }));
+                    loadSuggestions(sp.student_id, sem, admitForm.session_name);
+                  }}
+                  className="w-full border rounded px-2.5 py-1.5 bg-white font-semibold text-navy-900"
+                >
+                  <option value="1Y1S">1st Year 1st Semester (1Y1S)</option>
+                  <option value="1Y2S">1st Year 2nd Semester (1Y2S)</option>
+                  <option value="2Y1S">2nd Year 1st Semester (2Y1S)</option>
+                  <option value="2Y2S">2nd Year 2nd Semester (2Y2S)</option>
+                  <option value="3Y1S">3rd Year 1st Semester (3Y1S)</option>
+                  <option value="3Y2S">3rd Year 2nd Semester (3Y2S)</option>
+                  <option value="4Y1S">4th Year 1st Semester (4Y1S)</option>
+                  <option value="4Y2S">4th Year 2nd Semester (4Y2S)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Academic Session</label>
+                <select
+                  value={admitForm.session_name}
+                  onChange={(e) => {
+                    const sess = e.target.value;
+                    setAdmitForm((prev) => ({ ...prev, session_name: sess }));
+                    loadSuggestions(sp.student_id, admitForm.current_semester, sess);
+                  }}
+                  className="w-full border rounded px-2.5 py-1.5 bg-white font-semibold text-navy-900"
+                >
+                  {sessionsList.length > 0 ? (
+                    sessionsList.map((s) => (
+                      <option key={s.id} value={s.name}>{s.name}</option>
+                    ))
+                  ) : (
+                    <option value={admitForm.session_name}>{admitForm.session_name}</option>
+                  )}
+                </select>
+              </div>
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Father&apos;s Name</label>
                 <input value={admitForm.father_name} onChange={(e) => setAdmitForm({ ...admitForm, father_name: e.target.value })} className="w-full border rounded px-2.5 py-1.5" required />
@@ -197,17 +343,118 @@ export default function StudentProfilePage() {
                   className="w-full border rounded px-2 py-1 bg-white"
                 />
               </div>
+
+              {admitSuggestions && (
+                <div className="md:col-span-2 p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-navy-900">
+                  <strong>Active Running Batches ({admitSuggestions.term_type}):</strong>{" "}
+                  {admitSuggestions.running_batches.map((rb) => `${rb.semester_code} (${rb.batch_label} · ${rb.session})`).join(" | ")}
+                </div>
+              )}
+
               <div className="md:col-span-2">
-                <label className="font-semibold text-slate-700 block mb-1">Regular Course Codes (comma separated, up to 13)</label>
-                <input value={admitForm.regular_courses} onChange={(e) => setAdmitForm({ ...admitForm, regular_courses: e.target.value })} placeholder="CSE2201,CSE2202,CSE2203..." className="w-full border rounded px-2.5 py-1.5" />
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Regular Course Codes <span className="text-emerald-700 font-normal">(Auto-filled from {admitForm.current_semester} MBSTU CSE Syllabus)</span>
+                </label>
+                <input
+                  value={admitForm.regular_courses}
+                  onChange={(e) => setAdmitForm({ ...admitForm, regular_courses: e.target.value })}
+                  className="w-full border rounded px-2.5 py-1.5 bg-slate-50 font-mono"
+                />
               </div>
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Backlog Course Codes (comma separated, optional)</label>
-                <input value={admitForm.backlog_courses} onChange={(e) => setAdmitForm({ ...admitForm, backlog_courses: e.target.value })} placeholder="e.g. CSE1109" className="w-full border rounded px-2.5 py-1.5" />
+
+              <div className="relative">
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Backlog Course Codes <span className="text-slate-500 font-normal">(Click to view eligible Backlog F courses)</span>
+                </label>
+                <input
+                  value={admitForm.backlog_courses}
+                  onFocus={() => setShowBacklogSug(true)}
+                  onChange={(e) => setAdmitForm({ ...admitForm, backlog_courses: e.target.value })}
+                  placeholder="Click to see suggested Backlog courses..."
+                  className="w-full border rounded px-2.5 py-1.5"
+                />
+                {showBacklogSug && admitSuggestions && (
+                  <div className="mt-1.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
+                    <div className="flex justify-between items-center text-[11px] font-bold text-amber-900">
+                      <span>Suggested Backlog Courses (Running Batch Exists)</span>
+                      <button type="button" onClick={() => setShowBacklogSug(false)} className="text-slate-500 hover:text-black">Hide</button>
+                    </div>
+                    {admitSuggestions.suggested_backlog_courses.length === 0 ? (
+                      <div className="text-[11px] text-slate-600">
+                        No uncleared F courses with a running batch this term.
+                        {admitSuggestions.cleared_backlog_courses.length > 0 && (
+                          <span className="text-emerald-700 font-semibold">
+                            {" "}Previously cleared: {admitSuggestions.cleared_backlog_courses.map((c) => c.code).join(", ")}.
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {admitSuggestions.suggested_backlog_courses.map((c) => {
+                          const selected = admitForm.backlog_courses.toUpperCase().includes(c.code);
+                          return (
+                            <button
+                              key={c.code}
+                              type="button"
+                              onClick={() => toggleCourseInCsv("backlog_courses", c.code)}
+                              title={c.reason}
+                              className={`px-2 py-1 rounded text-[11px] font-semibold border transition ${
+                                selected ? "bg-amber-600 text-white border-amber-700" : "bg-white text-amber-900 border-amber-300 hover:bg-amber-100"
+                              }`}
+                            >
+                              {selected ? "✓ " : "+ "}{c.code} ({c.semester_code}) &mdash; {c.title}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Special Course Codes (comma separated, optional)</label>
-                <input value={admitForm.special_courses} onChange={(e) => setAdmitForm({ ...admitForm, special_courses: e.target.value })} placeholder="Optional" className="w-full border rounded px-2.5 py-1.5" />
+
+              <div className="relative">
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Special Course Codes <span className="text-slate-500 font-normal">(Click to view non-running semester F courses)</span>
+                </label>
+                <input
+                  value={admitForm.special_courses}
+                  onFocus={() => setShowSpecialSug(true)}
+                  onChange={(e) => setAdmitForm({ ...admitForm, special_courses: e.target.value })}
+                  placeholder="Click to see suggested Special courses..."
+                  className="w-full border rounded px-2.5 py-1.5"
+                />
+                {showSpecialSug && admitSuggestions && (
+                  <div className="mt-1.5 p-2.5 rounded-lg bg-purple-50 border border-purple-200 space-y-1.5">
+                    <div className="flex justify-between items-center text-[11px] font-bold text-purple-900">
+                      <span>Suggested Special Courses (No Running Batch This Term)</span>
+                      <button type="button" onClick={() => setShowSpecialSug(false)} className="text-slate-500 hover:text-black">Hide</button>
+                    </div>
+                    {admitSuggestions.suggested_special_courses.length === 0 ? (
+                      <div className="text-[11px] text-slate-600">
+                        No uncleared F courses requiring Special Course registration this term.
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {admitSuggestions.suggested_special_courses.map((c) => {
+                          const selected = admitForm.special_courses.toUpperCase().includes(c.code);
+                          return (
+                            <button
+                              key={c.code}
+                              type="button"
+                              onClick={() => toggleCourseInCsv("special_courses", c.code)}
+                              title={c.reason}
+                              className={`px-2 py-1 rounded text-[11px] font-semibold border transition ${
+                                selected ? "bg-purple-700 text-white border-purple-800" : "bg-white text-purple-900 border-purple-300 hover:bg-purple-100"
+                              }`}
+                            >
+                              {selected ? "✓ " : "+ "}{c.code} ({c.semester_code}) &mdash; {c.title}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="md:col-span-2 flex justify-end">
                 <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-700 text-white font-semibold">
@@ -216,85 +463,6 @@ export default function StudentProfilePage() {
               </div>
             </form>
           )}
-        </section>
-
-        {/* 2.5 Published CT Marks (My Session Only — Default: Current Semester 3Y1S) */}
-        <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-          <div className="flex flex-wrap justify-between items-center gap-3 mb-3">
-            <div>
-              <h2 className="text-lg font-bold text-navy-900">
-                Published CT Marks ({sp.batch_label || sp.session_name} &bull; {sp.session_name})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Showing <strong>{ctSemester === "ALL" ? "All Semesters" : ctSemester === "3Y1S" ? "Current Semester (3Y1S)" : ctSemester}</strong> published CT marks. Switch semester to view previous CT marks.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={ctSemester}
-                onChange={(e) => setCtSemester(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold bg-white text-navy-900"
-              >
-                <option value="3Y1S">Current Semester (3Y1S)</option>
-                <option value="2Y2S">2nd Year 2nd Sem (2Y2S)</option>
-                <option value="2Y1S">2nd Year 1st Sem (2Y1S)</option>
-                <option value="1Y2S">1st Year 2nd Sem (1Y2S)</option>
-                <option value="1Y1S">1st Year 1st Sem (1Y1S)</option>
-                <option value="3Y2S">3rd Year 2nd Sem (3Y2S)</option>
-                <option value="ALL">All Semesters</option>
-              </select>
-              <a
-                href="/marks"
-                className="px-3 py-1.5 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold"
-              >
-                View Full Class Sheet &amp; PDF
-              </a>
-            </div>
-          </div>
-          {(() => {
-            const filteredCTs = ctSemester === "ALL"
-              ? publishedCTs
-              : publishedCTs.filter((ct) => ct.semester_code === ctSemester);
-            if (filteredCTs.length === 0) {
-              return (
-                <p className="text-xs text-slate-500">
-                  No CT marks published yet for <strong>{ctSemester === "ALL" ? "your session" : ctSemester}</strong>.
-                </p>
-              );
-            }
-            return (
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full text-xs sm:text-sm border-collapse">
-                  <thead>
-                    <tr className="bg-[#0B1650] text-white">
-                      <th className="p-2.5 text-left">Sem</th>
-                      <th className="p-2.5 text-left">Course</th>
-                      <th className="p-2.5 text-left">Examiner</th>
-                      <th className="p-2.5 text-center">Participation (10%)</th>
-                      <th className="p-2.5 text-center">CT / HW / Assign. (30%)</th>
-                      <th className="p-2.5 text-center">Total (40%)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredCTs.map((ct) => (
-                      <tr key={ct.id} className="border-b bg-white">
-                        <td className="p-2.5 text-xs font-semibold text-slate-500">{ct.semester_code}</td>
-                        <td className="p-2.5 font-semibold text-navy-900">
-                          {ct.course_code} — {ct.course_title}
-                        </td>
-                        <td className="p-2.5 text-slate-700">{ct.examiner_name}</td>
-                        <td className="p-2.5 text-center font-semibold">{ct.class_participation ?? "—"}</td>
-                        <td className="p-2.5 text-center font-semibold">{ct.ct_hw_assignment ?? "—"}</td>
-                        <td className="p-2.5 text-center font-bold text-emerald-700">
-                          {ct.total_marks ?? "—"} / {ct.full_marks}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
         </section>
 
         {/* 3. Clickable Semester Results Table (Navy Header + Striped Rows — Regular / Backlog / Special) */}
@@ -366,6 +534,11 @@ export default function StudentProfilePage() {
                         >
                           {examStatus}
                         </span>
+                        {(examStatus === "Backlog" || examStatus === "Special") && sem.exam_session_name && (
+                          <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                            With Session {sem.exam_session_name}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -378,8 +551,14 @@ export default function StudentProfilePage() {
 
       {/* Semester Detail Popup Modal */}
       {selectedSem && docMode === "none" && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 print:hidden">
-          <div className="bg-white rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl">
+        <div
+          onClick={() => setSelectedSem(null)}
+          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 print:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl"
+          >
             <div className="flex justify-between items-start gap-4">
               <div>
                 <h3 className="text-lg font-bold text-navy-900">{selectedSem.exam_title}</h3>
@@ -435,64 +614,127 @@ export default function StudentProfilePage() {
         </div>
       )}
 
-      {/* Printable Official MBSTU E-Marksheet (Regular & Backlog) */}
-      {docMode === "marksheet" && selectedSem && (
-        <div className="fixed inset-0 bg-white z-50 overflow-y-auto p-6">
-          <div className="max-w-4xl mx-auto border border-slate-400 p-8 bg-white">
+      {/* Printable Official MBSTU E-Marksheet (Regular, Backlog & Special — Exact Official MBSTU Grade Sheet Layout) */}
+      {docMode === "marksheet" && selectedSem && (() => {
+        const isSpecialOrBacklog =
+          selectedSem.is_backlog || selectedSem.exam_title.toLowerCase().includes("special");
+        return (
+        <div onClick={() => setDocMode("none")} className="fixed inset-0 bg-white z-50 overflow-y-auto p-6">
+          <style>{`
+            @media print {
+              @page { size: A4 landscape; margin: 10mm; }
+            }
+          `}</style>
+          <div onClick={(e) => e.stopPropagation()} className="max-w-5xl mx-auto border border-slate-400 p-8 bg-white text-slate-900 relative">
             <div className="flex justify-between mb-4 print:hidden">
               <button onClick={() => setDocMode("none")} className="px-3 py-1.5 rounded border text-sm">Back</button>
               <button onClick={() => window.print()} className="px-4 py-1.5 rounded bg-navy-800 text-white text-sm font-semibold">Print / Save as PDF</button>
             </div>
-            <div className="flex justify-between items-start text-xs">
-              <div>
-                <div className="font-bold">Sl. No. {selectedSem.serial_no}</div>
-                <div className="mt-2 text-[10px] text-slate-600 leading-tight">
-                  LG = Letter Grade | GP = Grade Point<br />
-                  GPA = TPS / CE | CGPA = Cumulative GPA
+
+            <div className="flex justify-between items-start gap-4 text-xs">
+              {/* Left: Sl. No. & Official Note Legend */}
+              <div className="w-48 shrink-0">
+                <div className="font-bold text-[11px]">Sl. No. {selectedSem.serial_no}</div>
+                <div className="mt-2 text-[9.5px] text-slate-700 leading-relaxed">
+                  <div className="font-semibold mb-0.5">Note:</div>
+                  <div>LG = Letter Grade</div>
+                  <div>GP = Grade Points</div>
+                  <div>CO = Credit (s) Offered</div>
+                  <div>CT = Credit (s) Taken</div>
+                  <div>CE = Credit (s) Earned</div>
+                  <div>TPS = Total Points Secured</div>
+                  <div>GPA (Grade Points Average) = TPS/CE</div>
+                  <div>CGPA = Cumulative Grade Points Average</div>
                 </div>
               </div>
-              <div className="text-center flex-1 px-4">
-                <img src="/mbstu-logo.png" alt="MBSTU Logo" className="w-12 h-12 mx-auto mb-1 object-contain" /><div className="text-base font-bold">Mawlana Bhashani Science and Technology University, Tangail, Bangladesh</div>
-                <div className="font-semibold mt-1">Grade sheet for</div>
-                <div className="font-medium">{selectedSem.exam_title}</div>
-                <div>Held In: {selectedSem.held_in}</div>
-                <div className="mt-1">Department: {user.department_name || "Computer Science and Engineering (CSE)"}</div>
-                <div>Faculty: Engineering</div>
-                <div className="mt-1 font-semibold">Name of the Candidate: {user.full_name}</div>
-                <div className="font-semibold">Student ID: {sp.student_id} &nbsp;&nbsp; Session: {sp.session_name}</div>
+
+              {/* Center: Crest + University Header + Candidate Details */}
+              <div className="text-center flex-1 px-2">
+                <img src="/mbstu-logo.png" alt="MBSTU Logo" className="w-12 h-12 mx-auto mb-1 object-contain" />
+                <div className="text-[15px] font-bold tracking-tight">
+                  Mawlana Bhashani Science and Technology University, Tangail, Bangladesh
+                </div>
+                <div className="font-bold text-[13px] mt-1">Grade Sheet for</div>
+                <div className="font-semibold text-[12px] mt-0.5">{selectedSem.exam_title}</div>
+                <div className="text-[11px] mt-0.5">Held in: {selectedSem.held_in}</div>
+                <div className="mt-1.5 text-[11.5px]">
+                  <span className="font-semibold">Department:</span> {user.department_name || "Computer Science and Engineering"} ({user.department_code || "CSE"})
+                </div>
+                <div className="text-[11.5px]"><span className="font-semibold">Faculty:</span> Engineering</div>
+                <div className="mt-1 text-[11.5px]">
+                  <span className="font-semibold">Name of the Candidate:</span> {user.full_name}
+                </div>
+                <div className="text-[11.5px] font-semibold mt-0.5">
+                  Student ID: {sp.student_id} &nbsp;&nbsp;&nbsp; Session: {sp.session_name}
+                </div>
+                {isSpecialOrBacklog && selectedSem.exam_session_name && (
+                  <div className="text-[11px] font-semibold text-navy-900 mt-0.5">
+                    Exam Taken With Session: {selectedSem.exam_session_name}
+                  </div>
+                )}
               </div>
-              <table className="text-[9px] border border-slate-500 border-collapse">
-                <thead><tr><th className="border px-1">Marks</th><th className="border px-1">GP</th><th className="border px-1">LG</th></tr></thead>
-                <tbody>
-                  {[["80%+", "4.00", "A+"], ["75-79%", "3.75", "A"], ["70-74%", "3.50", "A-"], ["65-69%", "3.25", "B+"], ["60-64%", "3.00", "B"], ["55-59%", "2.75", "B-"], ["50-54%", "2.50", "C+"], ["45-49%", "2.25", "C"], ["40-44%", "2.00", "D"], ["<40%", "0.00", "F"]].map(([m, g, l]) => (
-                    <tr key={l}><td className="border px-1">{m}</td><td className="border px-1 text-center">{g}</td><td className="border px-1 text-center">{l}</td></tr>
-                  ))}
-                </tbody>
-              </table>
+
+              {/* Right: Official MBSTU Grading Scale Table */}
+              <div className="w-52 shrink-0">
+                <div className="text-[9px] text-center text-slate-700 mb-1 leading-tight">
+                  Letter grades and corresponding grade points shall be determined as follows:
+                </div>
+                <table className="w-full text-[9px] border border-slate-600 border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50">
+                      <th className="border border-slate-600 px-1 py-0.5 text-left">Numerical Grade</th>
+                      <th className="border border-slate-600 px-1 py-0.5 text-center">Grade Point</th>
+                      <th className="border border-slate-600 px-1 py-0.5 text-center">Letter Grade</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      ["80% and above", "4.00", "A+"],
+                      ["75% to less than 80%", "3.75", "A"],
+                      ["70% to less than 75%", "3.50", "A-"],
+                      ["65% to less than 70%", "3.25", "B+"],
+                      ["60% to less than 65%", "3.00", "B"],
+                      ["55% to less than 60%", "2.75", "B-"],
+                      ["50% to less than 55%", "2.50", "C+"],
+                      ["45% to less than 50%", "2.25", "C"],
+                      ["40% to less than 45%", "2.00", "D"],
+                      ["Less than 40%", "0.00", "F"],
+                      ["Withdrawn", "-", "W"],
+                    ].map(([m, g, l]) => (
+                      <tr key={l}>
+                        <td className="border border-slate-600 px-1 py-[1px]">{m}</td>
+                        <td className="border border-slate-600 px-1 py-[1px] text-center">{g}</td>
+                        <td className="border border-slate-600 px-1 py-[1px] text-center">{l}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            <table className="w-full mt-5 text-xs border-collapse border border-slate-700">
+            {/* Course Grade Table */}
+            <table className="w-full mt-5 text-xs border-collapse border border-slate-800">
               <thead>
-                <tr className="bg-slate-100">
-                  <th className="border border-slate-700 p-1.5">Course Code</th>
-                  <th className="border border-slate-700 p-1.5 text-left">Course Title</th>
-                  <th className="border border-slate-700 p-1.5">Credit Hour(s)</th>
-                  <th className="border border-slate-700 p-1.5">LG</th>
-                  <th className="border border-slate-700 p-1.5">GP</th>
-                  <th className="border border-slate-700 p-1.5">GPA</th>
+                <tr className="bg-slate-50">
+                  <th className="border border-slate-800 p-1.5 w-28">Course Code</th>
+                  <th className="border border-slate-800 p-1.5 text-left">Course Title</th>
+                  <th className="border border-slate-800 p-1.5 w-28">Credit Hour(s)</th>
+                  <th className="border border-slate-800 p-1.5 w-16">LG</th>
+                  <th className="border border-slate-800 p-1.5 w-16">GP</th>
+                  <th className="border border-slate-800 p-1.5 w-20">GPA</th>
                 </tr>
               </thead>
               <tbody>
                 {selectedSem.course_grades.map((cg, idx) => (
                   <tr key={cg.id}>
-                    <td className="border border-slate-700 p-1.5 text-center">{cg.course_code}</td>
-                    <td className="border border-slate-700 p-1.5">{cg.course_title}</td>
-                    <td className="border border-slate-700 p-1.5 text-center">{cg.credit}</td>
-                    <td className="border border-slate-700 p-1.5 text-center font-semibold">{cg.letter_grade}</td>
-                    <td className="border border-slate-700 p-1.5 text-center">{cg.grade_point}</td>
+                    <td className="border border-slate-800 p-1.5 text-center font-medium">{cg.course_code}</td>
+                    <td className="border border-slate-800 p-1.5">{cg.course_title}</td>
+                    <td className="border border-slate-800 p-1.5 text-center">{Number(cg.credit).toFixed(2)}</td>
+                    <td className="border border-slate-800 p-1.5 text-center font-semibold">{cg.letter_grade}</td>
+                    <td className="border border-slate-800 p-1.5 text-center">{Number(cg.grade_point).toFixed(2)}</td>
                     {idx === 0 && (
-                      <td rowSpan={selectedSem.course_grades.length} className="border border-slate-700 p-2 text-center font-bold text-sm">
-                        {selectedSem.gpa}
+                      <td rowSpan={selectedSem.course_grades.length} className="border border-slate-800 p-2 text-center font-bold text-sm">
+                        {Number(selectedSem.gpa).toFixed(2)}
                       </td>
                     )}
                   </tr>
@@ -500,24 +742,31 @@ export default function StudentProfilePage() {
               </tbody>
             </table>
 
-            <div className="mt-6 flex justify-between text-xs items-end">
-              <div>
-                <div>Date of Publication: {selectedSem.publication_date}</div>
-                <div className="mt-1">Date of Issue: {new Date().toLocaleDateString("en-GB").replaceAll("/", ".")}</div>
+            {/* Official MBSTU Footer */}
+            <div className="mt-8 grid grid-cols-1 sm:grid-cols-4 gap-6 text-xs items-end">
+              <div className="space-y-3">
+                <div><strong>Date of Publication:</strong> {selectedSem.publication_date}</div>
+                <div><strong>Date of Issue:</strong> {new Date().toLocaleDateString("en-GB").replaceAll("/", ".")}</div>
               </div>
-              <div>
-                <div>Credits Taken: <strong>{selectedSem.credits_taken}</strong></div>
-                <div>Credits Earned: <strong>{selectedSem.credits_earned}</strong></div>
-                <div>CGPA: <strong>{selectedSem.cgpa}</strong></div>
+              <div className="space-y-4">
+                <div><strong>Prepared By:</strong> ................................</div>
+                <div><strong>Compared By:</strong> ................................</div>
+              </div>
+              <div className="space-y-1">
+                <div><strong>Credits (s) Taken :</strong> {Number(selectedSem.credits_taken).toFixed(2)}</div>
+                <div><strong>Credits (s) Earned :</strong> {Number(selectedSem.credits_earned).toFixed(2)}</div>
+                <div><strong>CGPA:</strong> {Number(selectedSem.cgpa).toFixed(2)}</div>
+                <div><strong>Remarks:</strong> {isSpecialOrBacklog && selectedSem.exam_session_name ? `Cleared with ${selectedSem.exam_session_name}` : "-"}</div>
               </div>
               <div className="text-center">
-                <div className="border-t border-slate-700 pt-1 px-4 font-semibold">Deputy Controller of Examinations</div>
-                <div>MBSTU</div>
+                <div className="border-t border-slate-800 pt-1.5 px-2 font-semibold">Deputy Controller of Examinations</div>
+                <div className="font-semibold">MBSTU</div>
               </div>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Printable MBSTU Admit Card — Exact Official Layout */}
       {docMode === "admit" && (() => {
@@ -526,8 +775,8 @@ export default function StudentProfilePage() {
         const spList = (sp.special_courses || "").split(",").map((s) => s.trim()).filter(Boolean);
         const slot = (arr: string[], i: number) => arr[i] || "........................";
         return (
-          <div className="fixed inset-0 bg-white z-50 overflow-y-auto p-6">
-            <div className="max-w-3xl mx-auto border border-slate-400 p-8 bg-white text-slate-900">
+          <div onClick={() => setDocMode("none")} className="fixed inset-0 bg-white z-50 overflow-y-auto p-6">
+            <div onClick={(e) => e.stopPropagation()} className="max-w-3xl mx-auto border border-slate-400 p-8 bg-white text-slate-900">
               <div className="flex justify-between mb-4 print:hidden">
                 <button onClick={() => setDocMode("none")} className="px-3 py-1.5 rounded border text-sm">Back</button>
                 <button onClick={() => window.print()} className="px-4 py-1.5 rounded bg-emerald-700 text-white text-sm font-semibold">
@@ -545,6 +794,9 @@ export default function StudentProfilePage() {
                   <div className="text-sm mt-1">Santosh, Tangail.</div>
                   <div className="text-lg font-bold mt-2">Admit Card</div>
                   <div className="text-sm font-semibold mt-2">{sp.current_exam_title}</div>
+                  {sp.current_exam_held_in && (
+                    <div className="text-xs font-medium text-slate-700 mt-0.5">Held in: {sp.current_exam_held_in}</div>
+                  )}
                 </div>
                 <div className="w-28 h-32 border border-slate-400 bg-slate-50 flex items-center justify-center text-xs text-slate-400 overflow-hidden shrink-0">
                   {uploadedPhoto ? (
@@ -648,8 +900,8 @@ export default function StudentProfilePage() {
       })()}
       {/* Printable MBSTU Temporary Student ID Card (Front + Back) */}
       {docMode === "idcard" && (
-        <div className="fixed inset-0 bg-slate-100 z-50 overflow-y-auto p-6">
-          <div className="max-w-2xl mx-auto space-y-6">
+        <div onClick={() => setDocMode("none")} className="fixed inset-0 bg-slate-100 z-50 overflow-y-auto p-6">
+          <div onClick={(e) => e.stopPropagation()} className="max-w-2xl mx-auto space-y-6">
             <div className="flex flex-wrap justify-between items-center gap-2 print:hidden">
               <button onClick={() => setDocMode("none")} className="px-3 py-1.5 rounded bg-white border text-sm">Back</button>
               <div className="flex flex-wrap gap-2 items-center">
@@ -693,7 +945,14 @@ export default function StudentProfilePage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const res = await updateStudentIDCard({ mode: "correction_request", ...corrForm, photo_data: uploadedPhoto });
+                  const normalizedBlood = normalizeBloodGroup(corrForm.blood_group);
+                  const res = await updateStudentIDCard({
+                    mode: "correction_request",
+                    ...corrForm,
+                    blood_group: normalizedBlood,
+                    photo_data: uploadedPhoto,
+                  });
+                  setCorrForm((prev) => ({ ...prev, blood_group: normalizedBlood }));
                   setStatusMsg(res.message);
                   setShowCorrectForm(false);
                 }}
@@ -704,7 +963,13 @@ export default function StudentProfilePage() {
                   <input value={corrForm.full_name} onChange={(e) => setCorrForm({ ...corrForm, full_name: e.target.value })} placeholder="Correct Full Name" className="border rounded px-2.5 py-1.5" />
                   <input value={corrForm.father_name} onChange={(e) => setCorrForm({ ...corrForm, father_name: e.target.value })} placeholder="Correct Father's Name" className="border rounded px-2.5 py-1.5" />
                   <input value={corrForm.nid_or_birth_id} onChange={(e) => setCorrForm({ ...corrForm, nid_or_birth_id: e.target.value })} placeholder="Correct NID / Birth ID" className="border rounded px-2.5 py-1.5" />
-                  <input value={corrForm.blood_group} onChange={(e) => setCorrForm({ ...corrForm, blood_group: e.target.value })} placeholder="Correct Blood Group" className="border rounded px-2.5 py-1.5" />
+                  <input
+                    value={corrForm.blood_group}
+                    onChange={(e) => setCorrForm({ ...corrForm, blood_group: e.target.value })}
+                    onBlur={() => setCorrForm((prev) => ({ ...prev, blood_group: normalizeBloodGroup(prev.blood_group) }))}
+                    placeholder="Blood Group (A+, B-, AB+, O+, etc.)"
+                    className="border rounded px-2.5 py-1.5"
+                  />
                 </div>
                 <input value={corrForm.note} onChange={(e) => setCorrForm({ ...corrForm, note: e.target.value })} placeholder="Reason / note for Departmental Register" className="w-full border rounded px-2.5 py-1.5" />
                 <button type="submit" className="px-4 py-1.5 rounded bg-emerald-700 text-white font-semibold">
@@ -760,7 +1025,7 @@ export default function StudentProfilePage() {
               <div className="id-card-face bg-red-600 text-white border-2 border-dashed border-red-800 rounded-xl p-3.5 shadow-md flex flex-col justify-between overflow-hidden">
                 <div className="text-[9px] space-y-0.5 font-bold">
                   <div>NID/Birth ID : {user.nid_or_birth_id || "N/A"}</div>
-                  <div>Blood Group : {user.blood_group || "N/A"}</div>
+                  <div>Blood Group : {normalizeBloodGroup(user.blood_group || "") || "N/A"}</div>
                 </div>
                 <ul className="list-disc pl-3.5 space-y-1 text-[8px] leading-[1.3]">
                   <li>This card is non-transferable.</li>
