@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import TopNav from "@/components/TopNav";
+import CampusLoader from "@/components/CampusLoader";
 import {
   actOnAdmitCard,
   actOnAlumni,
@@ -19,6 +20,7 @@ import {
   getMe,
   getSessions,
   SessionItem,
+  setSessionExamSchedule,
   submitChairmanChange,
 } from "@/lib/api";
 
@@ -50,6 +52,23 @@ export default function ApprovalsPage() {
   // Chairman Session Credit Change form (requires Batch Exam Controller Pre-Approval)
   const [creditSession, setCreditSession] = useState("2023-24");
   const [newCredits, setNewCredits] = useState("160");
+
+  // Chairman / Exam Controller Fixed Admit Card Settings per Session
+  const [examDateSession, setExamDateSession] = useState("2023-24");
+  const [examSemCode, setExamSemCode] = useState("3Y1S");
+  const [examTitleInput, setExamTitleInput] = useState("3rd Year 1st Semester B.Sc. (Engg.) Final Examination, 2026");
+  const [examHeldInInput, setExamHeldInInput] = useState("January - February 2027");
+  const [examStartDateInput, setExamStartDateInput] = useState("31-01-2027");
+  const [studentExamDates, setStudentExamDates] = useState<Record<string, string>>({});
+
+  function loadSessionPreset(sessName: string, sessList: SessionItem[]) {
+    const found = sessList.find((s) => s.name === sessName);
+    if (!found) return;
+    if (found.current_semester_code) setExamSemCode(found.current_semester_code);
+    if (found.exam_title) setExamTitleInput(found.exam_title);
+    if (found.exam_held_in) setExamHeldInInput(found.exam_held_in);
+    if (found.exam_start_date) setExamStartDateInput(found.exam_start_date);
+  }
 
   // Staff creation form
   const [newAcc, setNewAcc] = useState({
@@ -124,7 +143,7 @@ export default function ApprovalsPage() {
     }
   }
 
-  if (!user) return <div className="p-8">Loading Governance Center...</div>;
+  if (!user) return <CampusLoader variant="gradient-ring" fullScreen label="Loading Governance Center..." sublabel="Checking pending approvals & schedules" />;
 
   const isAdmin = user.role === "SUPER_ADMIN";
   const isChairman = user.role === "CHAIRMAN";
@@ -314,10 +333,130 @@ export default function ApprovalsPage() {
           </section>
         )}
 
+        {/* Admit Card Fixed Exam Schedule Settings (Chairman / Batch Exam Controller) */}
+        {(isChairman || isExamCtrl || isAdmin || user.role === "REGISTRAR") && (
+          <section className="bg-white rounded-xl border border-indigo-200 p-6 shadow-sm">
+            <h2 className="text-lg font-bold text-navy-900">
+              Admit Card — Fixed Examination Schedule (Chairman / Exam Controller)
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Set the official <strong>Exam Title</strong>, <strong>Exam Held In</strong>, and <strong>Starting Date of Examination</strong> per batch.
+              Batches 19th–22nd follow <strong>Jan–Feb &amp; Aug–Sep</strong>; 23rd Batch &amp; onwards follow <strong>Dec &amp; June</strong> (6-month cycle).
+              Admit Card approval requests automatically appear 7 days before the exam starts.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setErr("");
+                setMsg("");
+                try {
+                  const res = await setSessionExamSchedule({
+                    session_name: examDateSession,
+                    current_semester_code: examSemCode,
+                    exam_title: examTitleInput.trim(),
+                    exam_held_in: examHeldInInput.trim(),
+                    exam_start_date: examStartDateInput.trim(),
+                  });
+                  setMsg(res.message || "Fixed Admit Card Examination Schedule updated!");
+                  loadData();
+                } catch (ex: unknown) {
+                  setErr(ex instanceof Error ? ex.message : "Failed to save exam schedule");
+                }
+              }}
+              className="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-lg border"
+            >
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Academic Session / Batch</label>
+                <select
+                  value={examDateSession}
+                  onChange={(e) => {
+                    const sn = e.target.value;
+                    setExamDateSession(sn);
+                    loadSessionPreset(sn, sessions);
+                  }}
+                  className="w-full rounded border px-2.5 py-1.5 text-sm bg-white"
+                >
+                  {sessions.map((s) => (
+                    <option key={s.id} value={s.name}>
+                      {s.batch_label ? `${s.batch_label} (${s.name})` : s.name}
+                      {s.current_semester_code ? ` — ${s.current_semester_code}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Running Semester</label>
+                <select
+                  value={examSemCode}
+                  onChange={(e) => setExamSemCode(e.target.value)}
+                  className="w-full rounded border px-2.5 py-1.5 text-sm bg-white"
+                >
+                  <option value="1Y1S">1st Year 1st Semester (1Y1S)</option>
+                  <option value="1Y2S">1st Year 2nd Semester (1Y2S)</option>
+                  <option value="2Y1S">2nd Year 1st Semester (2Y1S)</option>
+                  <option value="2Y2S">2nd Year 2nd Semester (2Y2S)</option>
+                  <option value="3Y1S">3rd Year 1st Semester (3Y1S)</option>
+                  <option value="3Y2S">3rd Year 2nd Semester (3Y2S)</option>
+                  <option value="4Y1S">4th Year 1st Semester (4Y1S)</option>
+                  <option value="4Y2S">4th Year 2nd Semester (4Y2S)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Starting Date of Examination</label>
+                <input
+                  type="text"
+                  value={examStartDateInput}
+                  onChange={(e) => setExamStartDateInput(e.target.value)}
+                  placeholder="DD-MM-YYYY (e.g. 31-01-2027)"
+                  className="w-full rounded border px-2.5 py-1.5 text-sm bg-white"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Exam Held In</label>
+                <input
+                  type="text"
+                  value={examHeldInInput}
+                  onChange={(e) => setExamHeldInInput(e.target.value)}
+                  placeholder="e.g. January - February 2027 or December 2026"
+                  className="w-full rounded border px-2.5 py-1.5 text-sm bg-white"
+                  required
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">Official Examination Title (on Admit Card)</label>
+                <input
+                  type="text"
+                  value={examTitleInput}
+                  onChange={(e) => setExamTitleInput(e.target.value)}
+                  placeholder="e.g. 3rd Year 1st Semester B.Sc. (Engg.) Final Examination, 2026"
+                  className="w-full rounded border px-2.5 py-1.5 text-sm bg-white"
+                  required
+                />
+              </div>
+              <div className="md:col-span-2 lg:col-span-3 flex justify-end">
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold"
+                >
+                  Save Fixed Admit Card Schedule for Session
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
         {/* Admit Card Unlock & Alumni Credit Verification */}
         {!isExamCtrl && (
           <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-navy-900">Admit Card Unlock &amp; Alumni Credit Verification</h2>
+            <h2 className="text-lg font-bold text-navy-900">
+              Admit Card Unlock &amp; Alumni Credit Verification ({students.length})
+            </h2>
+            {students.length === 0 ? (
+              <p className="text-sm text-slate-500 mt-2">
+                No Admit Card or Alumni applications submitted yet. Students appear here only after they apply.
+              </p>
+            ) : (
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-sm border-collapse">
                 <thead>
@@ -326,6 +465,7 @@ export default function ApprovalsPage() {
                     <th className="p-2">Dept</th>
                     <th className="p-2">Session</th>
                     <th className="p-2">Earned / Req. Cr.</th>
+                    <th className="p-2">Exam Start Date</th>
                     <th className="p-2">Admit Card</th>
                     <th className="p-2">Alumni Check</th>
                   </tr>
@@ -334,6 +474,7 @@ export default function ApprovalsPage() {
                   {students.map((st) => {
                     const sp = st.student_profile_data;
                     if (!sp) return null;
+                    const rowExamDate = studentExamDates[sp.student_id] ?? sp.current_exam_start_date ?? "";
                     return (
                       <tr key={st.id} className="border-b">
                         <td className="p-2"><strong>{sp.student_id}</strong> — {st.full_name}</td>
@@ -341,26 +482,46 @@ export default function ApprovalsPage() {
                         <td className="p-2 text-center">{sp.session_name}</td>
                         <td className="p-2 text-center">{sp.total_earned_credit.toFixed(2)} / {sp.required_credits.toFixed(2)}</td>
                         <td className="p-2 text-center">
-                          <div className="flex flex-wrap items-center justify-center gap-1.5">
-                            {sp.admit_card_approved ? (
-                              <button onClick={() => actOnAdmitCard(sp.student_id, "lock").then(() => loadData())} className="px-2.5 py-1 rounded bg-amber-600 text-white text-xs">
-                                Approved (Lock)
-                              </button>
-                            ) : (
-                              <button onClick={() => actOnAdmitCard(sp.student_id, "approve").then(() => { setMsg("Admit Card approved!"); loadData(); }).catch((e) => setErr(e.message))} className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs">
+                          <input
+                            type="text"
+                            value={rowExamDate}
+                            onChange={(e) =>
+                              setStudentExamDates((prev) => ({ ...prev, [sp.student_id]: e.target.value }))
+                            }
+                            placeholder="DD-MM-YYYY"
+                            className="w-28 rounded border border-slate-300 px-2 py-1 text-xs text-center"
+                          />
+                        </td>
+                        <td className="p-2 text-center">
+                          {sp.admit_card_approved ? (
+                            <button onClick={() => actOnAdmitCard(sp.student_id, "lock").then(() => loadData())} className="px-2.5 py-1 rounded bg-amber-600 text-white text-xs">
+                              Approved (Lock)
+                            </button>
+                          ) : sp.ucam_registered ? (
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              <button
+                                onClick={() =>
+                                  actOnAdmitCard(sp.student_id, "approve", "", rowExamDate)
+                                    .then(() => { setMsg("Admit Card approved with Examination Starting Date!"); loadData(); })
+                                    .catch((e) => setErr(e.message))
+                                }
+                                className="px-2.5 py-1 rounded bg-emerald-700 text-white text-xs"
+                              >
                                 Approve Admit
                               </button>
-                            )}
-                            <button
-                              onClick={() => {
-                                setRejectComment(sp.admit_card_rejection_comment || "");
-                                setRejectModal({ type: "admit", studentId: sp.student_id, studentName: st.full_name });
-                              }}
-                              className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs"
-                            >
-                              Reject
-                            </button>
-                          </div>
+                              <button
+                                onClick={() => {
+                                  setRejectComment(sp.admit_card_rejection_comment || "");
+                                  setRejectModal({ type: "admit", studentId: sp.student_id, studentName: st.full_name });
+                                }}
+                                className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-xs"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">Not Applied</span>
+                          )}
                           {sp.admit_card_rejected && (
                             <div className="text-[11px] text-red-700 mt-1">
                               Rejected: {sp.admit_card_rejection_comment}
@@ -370,7 +531,7 @@ export default function ApprovalsPage() {
                         <td className="p-2 text-center">
                           {sp.is_alumni ? (
                             <span className="text-emerald-700 font-semibold text-xs">Verified Alumni</span>
-                          ) : (
+                          ) : sp.alumni_requested ? (
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
                               <button
                                 onClick={() => actOnAlumni(sp.student_id, "approve").then(() => { setMsg("Alumni verified!"); loadData(); }).catch((e) => setErr(e.message))}
@@ -388,6 +549,8 @@ export default function ApprovalsPage() {
                                 Reject
                               </button>
                             </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">Not Applied</span>
                           )}
                           {sp.alumni_rejected && (
                             <div className="text-[11px] text-red-700 mt-1">
@@ -401,6 +564,7 @@ export default function ApprovalsPage() {
                 </tbody>
               </table>
             </div>
+            )}
           </section>
         )}
 
@@ -458,8 +622,14 @@ export default function ApprovalsPage() {
 
         {/* Reject & Advise Comment Modal */}
         {rejectModal && (
-          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
+          <div
+            onClick={() => { setRejectModal(null); setRejectComment(""); }}
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4"
+            >
               <div>
                 <h3 className="text-lg font-bold text-red-700">
                   Reject {rejectModal.type === "admit" ? "Admit Card" : "Alumni Verification"}

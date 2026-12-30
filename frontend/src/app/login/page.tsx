@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
 import InteractiveAuthShell from "@/components/InteractiveAuthShell";
-import { identifyAccount, login } from "@/lib/api";
+import { EmailNotVerifiedError, identifyAccount, login } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +13,7 @@ export default function LoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [detectedBadge, setDetectedBadge] = useState("");
   const [error, setError] = useState("");
+  const [unverifiedEmail, setUnverifiedEmail] = useState("");
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -30,12 +31,18 @@ export default function LoginPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setUnverifiedEmail("");
     setLoading(true);
     try {
       await login(username.trim(), password);
       router.push("/dashboard");
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Login failed. Make sure the backend server is running.");
+      if (err instanceof EmailNotVerifiedError) {
+        setError(err.message);
+        setUnverifiedEmail(err.email);
+      } else {
+        setError(err instanceof Error ? err.message : "Login failed. Make sure the backend server is running.");
+      }
     } finally {
       setLoading(false);
     }
@@ -49,8 +56,20 @@ export default function LoginPage() {
       </p>
 
       {error && (
-        <div className="mt-4 p-3 rounded-xl bg-red-500/15 text-red-200 text-xs border border-red-400/30">
-          {error}
+        <div className={`mt-4 p-3 rounded-xl text-xs border space-y-2 ${
+          unverifiedEmail
+            ? "bg-amber-500/15 text-amber-200 border-amber-400/35"
+            : "bg-red-500/15 text-red-200 border-red-400/30"
+        }`}>
+          <div>{error}</div>
+          {unverifiedEmail && (
+            <Link
+              href={`/verify-otp?email=${encodeURIComponent(unverifiedEmail)}`}
+              className="inline-block px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold transition"
+            >
+              Verify Email with 6-Digit OTP &rarr;
+            </Link>
+          )}
         </div>
       )}
 
